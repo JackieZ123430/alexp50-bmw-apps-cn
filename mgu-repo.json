@@ -2,6 +2,23 @@
   "schema": 1,
   "apps": {
     "path": "apps/*",
+    "exclude": [
+      "adas_feature_probe",
+      "ambient_studio_full",
+      "drive_hud_full",
+      "front_camera_cluster",
+      "green_light_alert",
+      "hotspot_studio",
+      "parking_clearance",
+      "ride_height",
+      "road_trip_computer",
+      "start_stop_insight",
+      "telemetry_studio",
+      "vehicle_health",
+      "vehicle_network",
+      "waze_hud",
+      "xdrive_studio"
+    ],
     "manifest": "app.json",
     "icon": "icon.png",
     "mguHmi": ["ID7"],

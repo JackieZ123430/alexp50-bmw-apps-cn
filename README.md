@@ -10,15 +10,26 @@ Full-screen apps for BMW MGU / iDrive 7, packaged for [Robert Nisipeanu's MGU St
 4. Choose **Releases** as the source type.
 5. Refresh sources, then install or update the apps you want.
 
-The release catalog includes the shared GPU renderer and controller gate. Waze HUD and Night Vision Cluster also require `cluster-render` and, for Waze, `waze-on-cluster` from `robertnisipeanu/idrive-apps`. Vehicle Network requires `mgu-python` from the MGU Store source.
+The apps use the shared GPU renderer and controller gate from the Store's configured sources.
 
 ## Apps
 
 | App | Package | Purpose |
 | --- | --- | --- |
-| Ambient Studio | `ambient_studio_full` | Drive-mode ambient colours and rate-limited lighting alerts. Writes only the selected ambient-light colour. |
-| ADAS Feature Probe | `adas_feature_probe` | Reads BMW's live availability and ECU state for acoustic collision warning, driveaway prevention and Close Passing Assistant. Activation is offered only when BMW reports the selected function as operable. |
 | DPF Monitor | `dpf_monitor` | Read-only soot, current regeneration progress, next-regeneration time/distance estimate, temperatures, pressure and history. |
+| Rear Comfort | `rear_comfort` | Rear climate, comfort seats, massage, shades and entertainment for the G12. |
+
+## Archived apps
+
+The source and historical releases below remain available on GitHub. These apps are excluded from the Store catalog.
+
+<details>
+<summary>Show archived apps</summary>
+
+| App | Package | Purpose |
+| --- | --- | --- |
+| ADAS Feature Probe | `adas_feature_probe` | Reads BMW's live availability and ECU state for acoustic collision warning, driveaway prevention and Close Passing Assistant. Activation is offered only when BMW reports the selected function as operable. |
+| Ambient Studio | `ambient_studio_full` | Drive-mode ambient colours and rate-limited lighting alerts. Writes only the selected ambient-light colour. |
 | Drive HUD | `drive_hud_full` | HUD turn arrows, Sport gear/RPM/shift lights and engine warm-up information. |
 | Green Light Alert | `green_light_alert` | Watches the KAFAS traffic-light camera provider and BMW's validated display signal for red-to-green transitions. Experimental on region-restricted cars. |
 | Hotspot Studio | `hotspot_studio` | Shares the Huawei LTE uplink through BMW's hotspot. A parked-only Coding Gateway temporarily grants one selected client access to the ZGW. |
@@ -33,7 +44,9 @@ The release catalog includes the shared GPU renderer and controller gate. Waze H
 | Waze HUD | `waze_hud` | Controls CarPlay map placement and perspective in the HUD. |
 | xDrive Studio | `xdrive_studio` | Read-only xDrive torque distribution, wheel slip and chassis dynamics. |
 
-## BMW hotspot Internet and ENET
+</details>
+
+## Archived Hotspot Studio documentation
 
 Hotspot Studio uses explicit userspace services because the O18 MGU kernel has
 no NAT support. After enabling Internet sharing in the app, hotspot clients can
@@ -71,13 +84,13 @@ On some ID7 units the digital-video surface `0x198` remains marked visible even 
 ## Build and validate
 
 ```powershell
-python kit/tools/build.py adas_feature_probe ambient_studio_full dpf_monitor drive_hud_full front_camera_cluster green_light_alert hotspot_studio parking_clearance ride_height road_trip_computer start_stop_insight telemetry_studio vehicle_health vehicle_network waze_hud xdrive_studio
+python kit/tools/build.py dpf_monitor rear_comfort
 node kit/tools/test_controller.js
 python tools/build_components.py
 python tools/prepare_release.py
 ```
 
-The GitHub workflow publishes every artifact in `packages/`, plus `catalog.json`, `mgu-store.json`, and the app icons, as a Store-compatible release.
+The GitHub workflow publishes the active packages, plus `catalog.json`, `mgu-store.json`, and the app icons, as a Store-compatible release.
 
 ## Safety and scope
 

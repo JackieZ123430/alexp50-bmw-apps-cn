@@ -86,13 +86,17 @@ def main() -> None:
     if not package_paths:
         raise SystemExit("No .tgz packages found in packages/")
 
+    # Apply the same app archive list to the Releases and branch channels.
+    with open(os.path.join(ROOT, "mgu-repo.json"), encoding="utf-8") as stream:
+        archived = set(json.load(stream)["apps"].get("exclude", []))
+
     # Old package releases stay in packages/ so their GitHub assets remain
     # reproducible. The Store catalog must contain exactly one entry per ID.
     latest = {}
     for path in package_paths:
         manifest = read_package(path)
         component_id = manifest["id"]
-        if component_id in EXTERNAL_COMPONENTS:
+        if component_id in EXTERNAL_COMPONENTS or (manifest["kind"] == "app" and component_id in archived):
             continue
         current = latest.get(component_id)
         if current is None or version_key(manifest["version"]) > version_key(current[1]["version"]):
