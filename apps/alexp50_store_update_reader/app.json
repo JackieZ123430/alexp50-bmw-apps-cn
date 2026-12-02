@@ -1,0 +1,67 @@
+{
+  "id": "alexp50_store_update_reader",
+  "title": "Store Update Reader",
+  "description": "Checks configured MGU Store sources and shows installed updates with version matched release notes",
+  "version": "0.1.0",
+  "vendor": "alexp50",
+  "loggingId": "OABR",
+  "mguInternet": true,
+  "signals": {},
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Store Update Reader",
+      "buttons": [
+        [
+          "BTN_TAB",
+          "Updates / Sources"
+        ],
+        [
+          "BTN_NEXT",
+          "Next update"
+        ],
+        [
+          "BTN_MORE",
+          "More"
+        ],
+        [
+          "BTN_CHECK",
+          "Check now"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "layout",
+      "label": "Screen layout",
+      "type": "choice",
+      "default": "full",
+      "reset": 2,
+      "options": [
+        [
+          "full",
+          "Full screen"
+        ]
+      ]
+    },
+    {
+      "key": "renderer",
+      "label": "Renderer",
+      "type": "choice",
+      "default": "auto",
+      "reset": 2,
+      "options": [
+        [
+          "auto",
+          "GPU 60 fps"
+        ]
+      ]
+    }
+  ],
+  "config": {
+    "fullScreenRequired": true
+  },
+  "bundleOapSdk": false
+}
