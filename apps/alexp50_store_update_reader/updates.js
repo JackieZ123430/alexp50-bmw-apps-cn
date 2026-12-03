@@ -12,8 +12,10 @@ const GITHUB = 'https://api.github.com';
 const STATE_LIMIT = 4 * 1024 * 1024;
 const NOTES_LIMIT = 512 * 1024;
 const COMPONENT = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/;
-const VERSION = /^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?$/;
+const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*))?(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/;
 const REPO = /^([a-zA-Z0-9][a-zA-Z0-9-]{0,38})\/([a-zA-Z0-9_.-]{1,100})$/;
+const HISTORY_PAGE_SIZE = 30;
+const HISTORY_MAX_PAGES = 30;
 
 function repoOf(label) {
     if (typeof label !== 'string') return null;
@@ -38,7 +40,7 @@ function readState(value) {
     const items = value.components.filter(c => c && c.status === 'update' && c.installed && c.compat !== 'no').map(c => {
         const source = byId.get(c.source);
         return {
-            key: JSON.stringify([c.source, c.id, c.version, c.revision]),
+            key: JSON.stringify([c.source, c.id, c.installed, c.version, c.revision]),
             id: c.listedId || c.id,
             title: c.title || c.id,
             installed: c.installed,
@@ -124,7 +126,7 @@ function uplinkLookup(dataDir) {
     return undefined;
 }
 
-function requestText(url, accept, lookup, remaining) {
+function requestText(url, accept, lookup, remaining, limit) {
     return new Promise((resolve, reject) => {
         const target = new URL(url);
         const headers = { 'User-Agent': 'MGU-Store-Update-Reader', Accept: accept };
@@ -138,7 +140,7 @@ function requestText(url, accept, lookup, remaining) {
                     reject(new Error('GitHub redirect refused'));
                     return;
                 }
-                resolve(requestText(next.href, accept, lookup, remaining - 1));
+                resolve(requestText(next.href, accept, lookup, remaining - 1, limit));
                 return;
             }
             if (res.statusCode === 404) { res.resume(); resolve(null); return; }
@@ -147,13 +149,13 @@ function requestText(url, accept, lookup, remaining) {
             let size = 0;
             res.on('data', chunk => {
                 size += chunk.length;
-                if (size > NOTES_LIMIT) req.destroy(new Error('Release response is too large'));
+                if (size > limit) req.destroy(new Error('Release response is too large'));
                 else chunks.push(chunk);
             });
             res.once('error', reject);
             res.once('aborted', () => reject(new Error('GitHub closed the download')));
             res.on('end', () => {
-                if (size <= NOTES_LIMIT) resolve(Buffer.concat(chunks).toString('utf8'));
+                if (size <= limit) resolve(Buffer.concat(chunks).toString('utf8'));
             });
         });
         const timer = setTimeout(() => req.destroy(new Error('GitHub timed out')), 8500);
@@ -164,12 +166,13 @@ function requestText(url, accept, lookup, remaining) {
 
 function githubTransport(dataDir) {
     return {
-        async api(url) {
-            const raw = await requestText(url, 'application/vnd.github+json', uplinkLookup(dataDir), 2);
+        async api(url, listing) {
+            const raw = await requestText(url, 'application/vnd.github+json', uplinkLookup(dataDir), 2,
+                listing ? 2 * 1024 * 1024 : NOTES_LIMIT);
             return raw === null ? null : JSON.parse(raw);
         },
         page(url) {
-            return requestText(url, 'text/html', uplinkLookup(dataDir), 2);
+            return requestText(url, 'text/html', uplinkLookup(dataDir), 2, NOTES_LIMIT);
         }
     };
 }
@@ -221,15 +224,116 @@ function clean(body) {
         .slice(0, 12000);
 }
 
+function packageAsset(name, id, version) {
+    const base = id + '@' + version;
+    return name === base + '.tgz' || name === base + '.mgu';
+}
+
 function usableBody(release, item, tag, exact) {
     if (!release || release.draft || release.tag_name !== tag) return '';
     if (!exact) {
-        const base = item.id + '@' + item.version;
-        if (!(release.assets || []).some(a => a && [base + '.tgz', base + '.mgu'].indexOf(a.name) !== -1)) return '';
+        if (!(release.assets || []).some(a => a && packageAsset(a.name, item.id, item.version))) return '';
     }
     const body = clean(release.body);
     if (/^MGU Store component \S+$/i.test(body)) return '';
     return body;
+}
+
+function compareNumbers(a, b) {
+    a = a.replace(/^0+(?=\d)/, '');
+    b = b.replace(/^0+(?=\d)/, '');
+    return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+function compareVersions(a, b) {
+    const core = compareNumbers(a[1], b[1]) || compareNumbers(a[2], b[2]) || compareNumbers(a[3], b[3]);
+    if (core || a[4] === b[4]) return core;
+    if (!a[4] || !b[4]) return a[4] ? -1 : 1;
+    const aa = a[4].split('.');
+    const bb = b[4].split('.');
+    for (let i = 0; i < Math.min(aa.length, bb.length); i++) {
+        if (aa[i] === bb[i]) continue;
+        const an = /^\d+$/.test(aa[i]);
+        const bn = /^\d+$/.test(bb[i]);
+        const order = an && bn ? compareNumbers(aa[i], bb[i]) :
+            an !== bn ? (an ? -1 : 1) : (aa[i] < bb[i] ? -1 : 1);
+        if (order) return order;
+    }
+    return aa.length - bb.length;
+}
+
+function createReleaseHistory(transport) {
+    const request = transport || githubTransport();
+    const repos = new Map();
+    const empty = 'No release notes published for this version.';
+
+    async function list(repo) {
+        const releases = [];
+        const encodedRepo = repo.split('/').map(encodeURIComponent).join('/');
+        try {
+            for (let page = 1; page <= HISTORY_MAX_PAGES; page++) {
+                const url = GITHUB + '/repos/' + encodedRepo + '/releases?per_page=' + HISTORY_PAGE_SIZE + '&page=' + page;
+                const rows = await request.api(url, true);
+                if (!Array.isArray(rows)) throw new Error('GitHub release list unavailable');
+                for (const row of rows) {
+                    if (!row || row.draft || typeof row.tag_name !== 'string') continue;
+                    releases.push({
+                        tag_name: row.tag_name, body: clean(row.body),
+                        assets: Array.isArray(row.assets) ? row.assets.filter(a => a && typeof a.name === 'string').map(a => ({name: a.name})) : []
+                    });
+                }
+                if (rows.length < HISTORY_PAGE_SIZE) return {releases};
+            }
+            return {releases, issue: 'GitHub release scan limit reached'};
+        } catch (error) {
+            const issue = error.code === 'ENOTFOUND' || error.code === 'EAI_AGAIN'
+                ? 'GitHub DNS lookup failed' : clean(error.message).slice(0, 100);
+            return {releases, issue: issue || 'GitHub release list unavailable', retry: true};
+        }
+    }
+
+    return {
+        reset() { repos.clear(); },
+        async read(item) {
+            const repo = repoOf(item.repo);
+            const start = VERSION.exec(item.installed || '');
+            const end = VERSION.exec(item.version || '');
+            if (!repo || item.branchRevision) return releaseNotes(item, request);
+            if (!COMPONENT.test(item.id || '') || !start || !end || compareVersions(start, end) >= 0) {
+                const target = await releaseNotes(item, request);
+                return {releases: [Object.assign({version: item.version}, target)], text: 'Version range unavailable.', retry: target.retry};
+            }
+            const key = repo.toLowerCase();
+            if (!repos.has(key)) repos.set(key, list(repo));
+            const listing = await repos.get(key);
+            const prefix = item.id + '@';
+            const versions = new Map();
+            for (const release of listing.releases) {
+                const tag = release.tag_name;
+                const exact = tag.indexOf(prefix) === 0;
+                const version = exact ? tag.slice(prefix.length) : tag.replace(/^v/, '');
+                const parsed = VERSION.exec(version);
+                if (!parsed || compareVersions(parsed, start) <= 0 || compareVersions(parsed, end) > 0) continue;
+                if (!exact && !release.assets.some(a => packageAsset(a.name, item.id, version))) continue;
+                const body = usableBody(release, {id: item.id, version}, tag, exact);
+                let rank = body ? 4 : 0;
+                if (exact) rank += 2;
+                if (version === item.version) rank++;
+                const identity = version.split('+')[0];
+                const previous = versions.get(identity);
+                if (!previous || rank > previous.rank) versions.set(identity, {version, tag, text: body || empty, parsed, rank});
+            }
+            if (!versions.has(item.version.split('+')[0])) {
+                const target = listing.issue ? await releaseNotes(item, request) : {text: 'No matching GitHub release found for this version.'};
+                versions.set(item.version.split('+')[0], Object.assign({version: item.version, parsed: end}, target));
+            }
+            return {
+                releases: Array.from(versions.values()).sort((a, b) => compareVersions(b.parsed, a.parsed)),
+                text: listing.issue ? 'History incomplete: ' + listing.issue + '.' : '',
+                retry: listing.retry
+            };
+        }
+    };
 }
 
 async function releaseNotes(item, transport) {
@@ -268,4 +372,4 @@ async function releaseNotes(item, transport) {
     }
 }
 
-module.exports = { SOCKET, readState, watchStore, releaseNotes, repoOf, githubTransport };
+module.exports = { SOCKET, readState, watchStore, releaseNotes, createReleaseHistory, repoOf, githubTransport };

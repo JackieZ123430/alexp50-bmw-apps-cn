@@ -2,11 +2,14 @@
 
 const mgu = require('./kit/mgu');
 const G = require('./kit/gauges');
-const { SOCKET, watchStore, releaseNotes, githubTransport } = require('./updates');
+const { SOCKET, watchStore, createReleaseHistory, githubTransport } = require('./updates');
 
 const W = 1600;
 const H = 520;
 const ROWS = 6;
+const ROW_H = 57;
+const CARD_H = 49;
+const LIST = {x: 24, y: 110, w: 588, h: ROWS * ROW_H};
 const TABS = ['Updates', 'Sources'];
 const SAMPLE = {
     checkedAt: Date.now(),
@@ -49,14 +52,18 @@ mgu.run({ start(ctx) {
     let message = '';
     let page = 0;
     let selected = 0;
+    let updateScroll = 0;
     let sourcePage = 0;
     let notePage = 0;
     let busy = 0;
     let requested = 0;
     let lastCheck = 0;
     const notes = new Map();
-    const transport = githubTransport(ctx.dataDir);
-    if (ctx.preview) notes.set('preview', { text: 'Fixed the display layout.\n\nAdded touch and iDrive controller navigation.' });
+    const history = createReleaseHistory(githubTransport(ctx.dataDir));
+    if (ctx.preview) notes.set('preview', { releases: [
+        {version: '1.1.0', text: 'Fixed the display layout.'},
+        {version: '1.0.1', text: 'Added touch and iDrive controller navigation.'}
+    ] });
 
     function fillQueue() {
         if (!visible || !connected || !state || state.checking || state.online === false) return;
@@ -66,7 +73,7 @@ mgu.run({ start(ctx) {
             if (notes.has(item.key)) continue;
             busy++;
             notes.set(item.key, null);
-            releaseNotes(item, transport).then(note => {
+            history.read(item).catch(() => ({text: 'Release notes could not be fetched.', retry: true})).then(note => {
                 if (note.retry && ctx.log) ctx.log.warn('Release ' + item.id + ' ' + item.version + ': ' + note.text);
                 if (state && state.items.some(current => current.key === item.key)) notes.set(item.key, note);
                 else notes.delete(item.key);
@@ -79,15 +86,18 @@ mgu.run({ start(ctx) {
     function connect() {
         if (ctx.preview || connection || !visible) return;
         connection = watchStore(SOCKET, next => {
+            const previousIndex = selected;
             const prev = state && state.items[selected];
             const regainedInternet = state && state.online === false && next.online;
             state = next;
-            if (regainedInternet) forgetFailedNotes();
+            if (regainedInternet) refreshNotes(true);
             connected = true;
             message = '';
             const index = prev ? next.items.findIndex(item => item.key === prev.key) : -1;
             if (index >= 0) selected = index;
             else { selected = Math.min(selected, Math.max(0, next.items.length - 1)); notePage = 0; }
+            updateScroll = prev && index !== previousIndex
+                ? revealUpdate(selected, next.items.length) : clampScroll(updateScroll, next.items.length);
             if (requested && !next.checking && next.checkedAt >= requested) requested = 0;
             const live = new Set(next.items.map(item => item.key));
             for (const key of notes.keys()) {
@@ -105,9 +115,10 @@ mgu.run({ start(ctx) {
         });
     }
 
-    function forgetFailedNotes() {
+    function refreshNotes(onlyFailed) {
+        history.reset();
         for (const key of notes.keys()) {
-            if (notes.get(key) && notes.get(key).retry) notes.delete(key);
+            if (notes.get(key) && (!onlyFailed || notes.get(key).retry)) notes.delete(key);
         }
     }
 
@@ -118,12 +129,31 @@ mgu.run({ start(ctx) {
         if (connection.check()) {
             lastCheck = now;
             requested = now;
-            forgetFailedNotes();
+            refreshNotes(false);
         }
     }
 
+    function maxScroll(count) { return Math.max(0, count * ROW_H - LIST.h); }
+    function clampScroll(value, count) { return Math.max(0, Math.min(maxScroll(count), value)); }
+    function revealUpdate(index, count) {
+        const top = index * ROW_H;
+        const bottom = top + CARD_H;
+        return clampScroll(top < updateScroll ? top :
+            bottom > updateScroll + LIST.h ? bottom - LIST.h : updateScroll, count);
+    }
+
+    function scrollUpdates(dy) {
+        if (page !== 0 || !state) return false;
+        const nextOffset = clampScroll(updateScroll + dy, state.items.length);
+        const moved = nextOffset !== updateScroll;
+        updateScroll = nextOffset;
+        return moved;
+    }
+
     function select(index) {
-        if (!state || index === selected || index >= state.items.length) return;
+        if (!state || index < 0 || index >= state.items.length) return;
+        updateScroll = revealUpdate(index, state.items.length);
+        if (index === selected) return;
         selected = index;
         notePage = 0;
         fillQueue();
@@ -132,7 +162,7 @@ mgu.run({ start(ctx) {
     function next() {
         if (!state) return;
         if (page === 1) more();
-        else if (state.items.length) select((selected + 1) % state.items.length);
+        else select(selected + 1);
     }
 
     let notePages = 1;
@@ -141,22 +171,56 @@ mgu.run({ start(ctx) {
         else notePage = (notePage + 1) % notePages;
     }
 
+    let noteLayout;
+    function noteLayoutFor(cv, key, note, fallback) {
+        if (noteLayout && noteLayout.key === key && noteLayout.note === note && noteLayout.fallback === fallback) return noteLayout.pages;
+        const pages = [];
+        function add(body, label) {
+            const lines = wrap(cv, body, 23, 878);
+            const perPage = 7;
+            const n = Math.ceil(lines.length / perPage);
+            for (let i = 0; i < n; i++) pages.push({
+                lines: lines.slice(i * perPage, (i + 1) * perPage),
+                label: label + (n > 1 ? ' · Part ' + (i + 1) + '/' + n : '')
+            });
+        }
+        if (note && note.releases && note.releases.length) {
+            for (const release of note.releases) add(release.text, 'Version ' + release.version);
+        } else add(fallback, '');
+        noteLayout = {key, note, fallback, pages};
+        return pages;
+    }
+
     function updatesPage(cv, t) {
         const items = state ? state.items : [];
-        const first = Math.floor(selected / ROWS) * ROWS;
+        const offset = cv.own ? updateScroll : Math.ceil(revealUpdate(selected, items.length) / ROW_H) * ROW_H;
+        const first = Math.floor(offset / ROW_H);
+        const end = Math.min(items.length, Math.ceil((offset + LIST.h) / ROW_H));
+        const max = maxScroll(items.length);
+        if (cv.own && max) {
+            const thumbH = Math.max(27, LIST.h * LIST.h / (items.length * ROW_H));
+            const bar = {x: 604, y: LIST.y + (LIST.h - thumbH) * offset / max, w: 5, h: thumbH};
+            cv.roundRect(bar.x, LIST.y, bar.w, LIST.h, 2, '#1a2331');
+            cv.roundRect(bar.x, bar.y, bar.w, bar.h, 2, t.dim);
+            cv.scroll = {y: LIST.y, bounds: LIST, bar};
+        }
         cv.text(items.length + ' available', 34, 88, 31, t.text, { font: 'bold' });
-        cv.text(items.length ? (first + 1) + '–' + Math.min(items.length, first + ROWS) + ' of ' + items.length : '', 594, 88, 19, t.dim, { align: 'right' });
-        for (let i = 0; i < Math.min(ROWS, items.length - first); i++) {
-            const item = items[first + i];
-            const y = 110 + i * 57;
-            const focused = first + i === selected;
-            cv.roundRect(24, y, 574, 49, 8, focused ? (t.sel || t.accent) : '#1a2331');
+        cv.text(items.length ? (first + 1) + '–' + end + ' of ' + items.length : '', 594, 88, 19, t.dim, { align: 'right' });
+        if (cv.own) cv.clip(LIST.x, LIST.y, 574, LIST.h);
+        for (let i = first; i < end; i++) {
+            const item = items[i];
+            const y = LIST.y + i * ROW_H - offset;
+            const focused = i === selected;
+            cv.roundRect(24, y, 574, CARD_H, 8, focused ? (t.sel || t.accent) : '#1a2331');
             const fg = focused ? '#ffffff' : t.text;
             cv.text(fit(cv, item.title, 24, 350, {font: 'bold'}), 44, y + 31, 24, fg, { font: 'bold' });
             cv.text(fit(cv, item.version, 20, 130), 576, y + 31, 20, fg, { align: 'right' });
-            if (cv.own) cv.target(24, y, 574, 49, () => select(first + i), 'update-' + item.key);
+            const top = Math.max(y, LIST.y);
+            const hitH = Math.min(y + CARD_H, LIST.y + LIST.h) - top;
+            if (cv.own && hitH >= 20) cv.target(24, top, 574, hitH, () => select(i), 'update-' + item.key);
         }
-        G.panel(cv, t, 628, 58, 948, 394, 'Release notes');
+        if (cv.own) cv.noclip();
+        G.panel(cv, t, 628, 58, 948, 394, 'Release history');
         const item = items[selected];
         if (!item) {
             notePages = 1;
@@ -171,19 +235,23 @@ mgu.run({ start(ctx) {
         const version = item.branchRevision ? item.version + ' · new branch revision' : item.installed + ' → ' + item.version;
         cv.text(fit(cv, version + ' · ' + item.source + mark, 21, 888), 656, 165, 21, t.dim);
         const note = notes.get(item.key);
-        const body = note && !note.retry ? note.text :
+        const body = note && (!note.retry || note.releases) ? note.text :
             state.online === false ? 'The Store is offline. Release notes will load when its internet link returns.' :
-            note ? note.text : connected ? 'Reading release notes…' : 'Reconnect to check release notes.';
-        const lines = wrap(cv, body, 23, 878);
-        const perPage = 7;
-        notePages = Math.max(1, Math.ceil(lines.length / perPage));
+            note ? note.text : connected ? 'Reading release history…' : 'Reconnect to check release notes.';
+        const pages = noteLayoutFor(cv, item.key, note, body || '');
+        notePages = pages.length;
         notePage = Math.min(notePage, notePages - 1);
-        lines.slice(notePage * perPage, (notePage + 1) * perPage).forEach((line, i) => {
-            cv.text(line, 656, 210 + i * 29, 23, t.text);
+        const entry = pages[notePage];
+        cv.text(fit(cv, entry.label, 21, 340), 656, 200, 21, t.accent);
+        if (note && note.releases && note.text) cv.text(fit(cv, note.text, 18, 528), 1544, 200, 18, t.warn, {align: 'right'});
+        entry.lines.forEach((line, i) => {
+            cv.text(line, 656, 236 + i * 27, 23, t.text);
         });
-        const ref = note && note.tag ? 'GitHub · ' + note.tag : '';
-        cv.text(fit(cv, ref, 18, 660), 656, 428, 18, t.dim);
-        if (notePages > 1) cv.text((notePage + 1) + ' / ' + notePages, 1544, 428, 18, t.dim, {align: 'right'});
+        if (notePages > 1) {
+            cv.text((notePage + 1) + ' / ' + notePages, 1544, 428, 18, t.dim, {align: 'right'});
+            G.button(cv, t, 1114, 412, 174, 33, 'Previous notes', () => { notePage = Math.max(0, notePage - 1); }, {busy: notePage === 0});
+            G.button(cv, t, 1302, 412, 160, 33, 'Next notes', () => { notePage = Math.min(notePages - 1, notePage + 1); }, {busy: notePage >= notePages - 1});
+        }
     }
 
     function sourcesPage(cv, t) {
@@ -213,8 +281,10 @@ mgu.run({ start(ctx) {
         if (page === 0) updatesPage(cv, t);
         else sourcesPage(cv, t);
         G.frame(cv, t, TABS, page, [{text: ctx.preview ? 'DEMO' : checking ? 'CHECKING' : connected ? 'STORE LIVE' : 'NO LINK', color: connected ? 'good' : 'warn'}]);
-        G.button(cv, t, 26, 469, 235, 38, page === 0 ? 'Next update' : 'Next page', next);
-        G.button(cv, t, 281, 469, 195, 38, 'More notes', more, {busy: page !== 0 || notePages < 2});
+        if (page === 0) {
+            G.button(cv, t, 26, 469, 190, 38, 'Previous app', () => select(selected - 1), {busy: selected === 0});
+            G.button(cv, t, 231, 469, 190, 38, 'Next app', next, {busy: !state || selected >= state.items.length - 1});
+        } else G.button(cv, t, 26, 469, 190, 38, 'Next page', next);
         G.button(cv, t, 496, 469, 216, 38, 'Check now', check, {busy: checking || !connected || ctx.preview, primary: true});
         const footer = message || (state && state.checkedAt ? 'Store checked ' + new Date(state.checkedAt).toLocaleString() : '');
         cv.text(fit(cv, footer, 19, 810), 1550, 494, 19, t.dim, {align: 'right'});
@@ -231,8 +301,11 @@ mgu.run({ start(ctx) {
     }
 
     ctx.onTab(i => { if (i === 0 || i === 1) page = i; });
+    ctx.onScroll(scrollUpdates);
+    ['BTN_TAB', 'BTN_PREV', 'BTN_NEXT', 'BTN_MORE', 'BTN_CHECK'].forEach(id => ctx.hideButton(id));
     ui.onClick('BTN_TAB', () => { page = 1 - page; });
     ui.onClick('BTN_NEXT', next);
+    ui.onClick('BTN_PREV', () => { if (page === 0) select(selected - 1); });
     ui.onClick('BTN_MORE', more);
     ui.onClick('BTN_CHECK', check);
     ui.onVisible((name, on) => {

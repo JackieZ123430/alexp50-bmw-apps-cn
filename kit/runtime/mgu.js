@@ -561,6 +561,7 @@ async function runInner(impl) {
          * cv.scroll = { y, bar: { x, y, w, h } } for a list on the page (from y down) with its scroll bar: the
          * controller goes through the page's targets over y (its buttons) before the list, and shows it is on
          * the list with the bar in the colour of the selection (no frame round the page).
+         * Optional bounds { x, y, w, h } restrict where a touch can start scrolling.
          */
         onScroll(fn) { display.onScroll = fn; },
         /**

@@ -53,17 +53,17 @@
     {
       "id": "alexp50_store_update_reader",
       "kind": "app",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "title": "Store Update Reader",
-      "description": "Checks configured MGU Store sources and shows installed updates with version matched release notes",
+      "description": "Shows updates from configured MGU Store sources and the release history since the installed version",
       "mguHmi": [
         "ID7"
       ],
       "artifact": {
-        "name": "alexp50_store_update_reader@0.1.1.tgz",
-        "size": 821567,
-        "sha256": "b1691d4aba3b931ec8b0b5c462a94979b1230bde087db24be6945ae618c2f5de",
-        "url": "https://github.com/alexp50/bmw-apps/releases/download/alexp50_store_update_reader@0.1.1/alexp50_store_update_reader@0.1.1.tgz"
+        "name": "alexp50_store_update_reader@0.1.2.tgz",
+        "size": 824144,
+        "sha256": "f1e79930baef4b1b846816647760cdd323ebf12c5bbbebaa95882bacf23692bb",
+        "url": "https://github.com/alexp50/bmw-apps/releases/download/alexp50_store_update_reader@0.1.2/alexp50_store_update_reader@0.1.2.tgz"
       },
       "uninstallable": true,
       "requires": {

@@ -378,7 +378,12 @@ class Display {
         if (p.tab != null) return ((this.chromeRec && this.chromeRec.tabRects) || []).find((q) => q.i === p.tab) || null;
         if (p.tgt) return { x: p.tgt.x * k + pl.ox, y: p.tgt.y * k + pl.oy, w: p.tgt.w * k, h: p.tgt.h * k };
         if (p.bar) { const b = this.buttons().find((q) => q.id === p.bar); return b ? { x: b.x - this.barOff - pl.x, y: pl.h - this.barH(), w: b.w, h: this.barH() } : null; }
-        if (p.scroll) { const hx = HMI.left - pl.x; return { x: hx, y: this.headH(), w: pl.w - hx, h: pl.h - this.barH() - this.headH() }; }
+        if (p.scroll) {
+            const r = this.pageScroll && this.pageScroll.bounds;
+            if (r) return { x: r.x * k + pl.ox, y: r.y * k + pl.oy, w: r.w * k, h: r.h * k };
+            const hx = HMI.left - pl.x;
+            return { x: hx, y: this.headH(), w: pl.w - hx, h: pl.h - this.barH() - this.headH() };
+        }
         return null;
     }
     /**
@@ -447,7 +452,11 @@ class Display {
             }
             // a finger moved on a sheet: its list follows (no tap then)
             if (phase === 1) { this.ownDown = key; this.downAt = { x, y }; this.lastY = y; this.dragging = false; } else if (phase === 2) {
-                if (!this.sheet && this.pageScroll && this.onScroll && !bar && !tab && this.downAt) {
+                const bounds = this.pageScroll && this.pageScroll.bounds;
+                const startedInScroll = this.downAt && (!bounds ||
+                    (this.downAt.x >= bounds.x && this.downAt.x < bounds.x + bounds.w &&
+                     this.downAt.y >= bounds.y && this.downAt.y < bounds.y + bounds.h));
+                if (!this.sheet && this.pageScroll && this.onScroll && !bar && !tab && startedInScroll) {
                     if (!this.dragging && Math.abs(y - this.downAt.y) > 14) this.dragging = true;
                     if (this.dragging) this._scrollBy(this.lastY - y);
                 }

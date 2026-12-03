@@ -2,7 +2,7 @@
   "apps": {
     "alexp50_store_update_reader": {
       "title": "Store Update Reader",
-      "description": "Checks configured MGU Store sources and shows installed updates with version matched release notes",
+      "description": "Shows updates from configured MGU Store sources and the release history since the installed version",
       "author": "alexp50",
       "icon": "alexp50_store_update_reader.png",
       "iconSha256": "73070bf44ba3fb376321558df7e2c05b5d150ef023418c633b606eaf636bbb4d"

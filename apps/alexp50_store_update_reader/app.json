@@ -1,8 +1,8 @@
 {
   "id": "alexp50_store_update_reader",
   "title": "Store Update Reader",
-  "description": "Checks configured MGU Store sources and shows installed updates with version matched release notes",
-  "version": "0.1.1",
+  "description": "Shows updates from configured MGU Store sources and the release history since the installed version",
+  "version": "0.1.2",
   "vendor": "alexp50",
   "loggingId": "OABR",
   "mguInternet": true,
@@ -18,8 +18,12 @@
           "Updates / Sources"
         ],
         [
+          "BTN_PREV",
+          "Previous app"
+        ],
+        [
           "BTN_NEXT",
-          "Next update"
+          "Next app"
         ],
         [
           "BTN_MORE",
