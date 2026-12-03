@@ -2,7 +2,7 @@
   "id": "alexp50_store_update_reader",
   "title": "Store Update Reader",
   "description": "Checks configured MGU Store sources and shows installed updates with version matched release notes",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "vendor": "alexp50",
   "loggingId": "OABR",
   "mguInternet": true,

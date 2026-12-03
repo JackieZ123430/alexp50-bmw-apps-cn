@@ -1,6 +1,9 @@
 'use strict';
 
 const net = require('net');
+const fs = require('fs');
+const path = require('path');
+const dns = require('dns');
 const https = require('https');
 const URL = require('url').URL;
 
@@ -50,7 +53,7 @@ function readState(value) {
     });
     items.sort((a, b) => a.title.localeCompare(b.title));
     return {
-        sources, items,
+        sources, items, online: value.online !== false,
         checking: !!(value.catalog && value.catalog.checking),
         checkedAt: Number(value.catalog && value.catalog.checkedAt) || 0
     };
@@ -94,17 +97,48 @@ function watchStore(address, onState, onError) {
     };
 }
 
-function get(url, remaining) {
+function uplinkLookup(dataDir) {
+    // MGU's system DNS stays on the vehicle network. mgu-uplink publishes
+    // the internet DNS servers to each enabled app and to its public lease.
+    const files = ['/run/mgu-uplink/lease.json'];
+    if (dataDir) files.unshift(path.join(dataDir, 'uplink.json'));
+    for (const file of files) {
+        try {
+            const lease = JSON.parse(fs.readFileSync(file, 'utf8'));
+            const servers = Array.isArray(lease.dns) ? lease.dns.filter(address => net.isIP(address)) : [];
+            if (!servers.length) continue;
+            const resolver = new dns.Resolver();
+            resolver.setServers(servers);
+            return (hostname, options, callback) => {
+                resolver.resolve4(hostname, (error, addresses) => {
+                    if (error) return callback(error);
+                    if (!addresses || !addresses.length) return callback(new Error('Uplink DNS returned no IPv4 address'));
+                    if (options && options.all) return callback(null, addresses.map(address => ({ address, family: 4 })));
+                    callback(null, addresses[0], 4);
+                });
+            };
+        } catch (_) {
+            // The app lease may not exist yet. Try the public lease.
+        }
+    }
+    return undefined;
+}
+
+function requestText(url, accept, lookup, remaining) {
     return new Promise((resolve, reject) => {
         const target = new URL(url);
-        const headers = { 'User-Agent': 'MGU-Store-Update-Reader', Accept: 'application/vnd.github+json' };
-        const req = https.get({ hostname: target.hostname, path: target.pathname + target.search, headers }, res => {
+        const headers = { 'User-Agent': 'MGU-Store-Update-Reader', Accept: accept };
+        const req = https.get({ hostname: target.hostname, path: target.pathname + target.search, headers, lookup }, res => {
             if ([301, 302, 307, 308].indexOf(res.statusCode) !== -1) {
                 res.resume();
                 let next;
-                try { next = new URL(res.headers.location, url); } catch (_) { reject(new Error('Invalid GitHub redirect')); return; }
-                if (!remaining || next.origin !== GITHUB || next.username || next.password) { reject(new Error('GitHub redirect refused')); return; }
-                resolve(get(next.href, remaining - 1));
+                try { next = new URL(res.headers.location, url); }
+                catch (_) { reject(new Error('Invalid GitHub redirect')); return; }
+                if (!remaining || next.origin !== target.origin || next.username || next.password) {
+                    reject(new Error('GitHub redirect refused'));
+                    return;
+                }
+                resolve(requestText(next.href, accept, lookup, remaining - 1));
                 return;
             }
             if (res.statusCode === 404) { res.resume(); resolve(null); return; }
@@ -117,15 +151,60 @@ function get(url, remaining) {
                 else chunks.push(chunk);
             });
             res.once('error', reject);
+            res.once('aborted', () => reject(new Error('GitHub closed the download')));
             res.on('end', () => {
-                if (size > NOTES_LIMIT) return;
-                try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (error) { reject(error); }
+                if (size <= NOTES_LIMIT) resolve(Buffer.concat(chunks).toString('utf8'));
             });
         });
-        const timer = setTimeout(() => req.destroy(new Error('GitHub timed out')), 6500);
+        const timer = setTimeout(() => req.destroy(new Error('GitHub timed out')), 8500);
         req.on('error', reject);
         req.on('close', () => clearTimeout(timer));
     });
+}
+
+function githubTransport(dataDir) {
+    return {
+        async api(url) {
+            const raw = await requestText(url, 'application/vnd.github+json', uplinkLookup(dataDir), 2);
+            return raw === null ? null : JSON.parse(raw);
+        },
+        page(url) {
+            return requestText(url, 'text/html', uplinkLookup(dataDir), 2);
+        }
+    };
+}
+
+function pageBody(html, expectedPath) {
+    if (typeof html !== 'string') return '';
+    const canonical = /<meta\s+property="og:url"\s+content="([^"]+)"/i.exec(html);
+    try {
+        if (!canonical || decodeURIComponent(new URL(canonical[1], 'https://github.com').pathname).toLowerCase() !==
+            decodeURIComponent(expectedPath).toLowerCase()) return '';
+    } catch (_) { return ''; }
+    const start = /<div\b[^>]*\bdata-test-selector="body-content"[^>]*>/i.exec(html);
+    if (!start) return '';
+    const open = start.index + start[0].length;
+    const divs = /<\/?div\b[^>]*>/gi;
+    divs.lastIndex = open;
+    let depth = 1;
+    let match;
+    while ((match = divs.exec(html))) {
+        depth += match[0][1] === '/' ? -1 : 1;
+        if (depth !== 0) continue;
+        const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+        return clean(html.slice(open, match.index)
+            .replace(/<!--[\s\S]*?-->/g, '')
+            .replace(/<li\b[^>]*>/gi, '- ')
+            .replace(/<(?:br|\/p|\/li|\/h[1-6]|\/pre|\/tr)\b[^>]*>/gi, '\n')
+            .replace(/<[^>]*>/g, '')
+            .replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (whole, entity) => {
+                if (entity[0] !== '#') return entities[entity.toLowerCase()] || whole;
+                const hex = entity[1].toLowerCase() === 'x';
+                const code = parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
+                return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+            }));
+    }
+    return '';
 }
 
 function clean(body) {
@@ -153,26 +232,40 @@ function usableBody(release, item, tag, exact) {
     return body;
 }
 
-async function releaseNotes(item, fetch) {
+async function releaseNotes(item, transport) {
     if (!item.repo) return { text: 'This source has no GitHub release lookup.' };
     if (item.branchRevision) return { text: 'Store found a branch update with the same version. No versioned release notes can be matched.' };
     if (!COMPONENT.test(item.id || '') || !VERSION.test(item.version || '')) return { text: 'No valid component version for a release lookup.' };
     const repo = repoOf(item.repo);
     if (!repo) return { text: 'No valid GitHub repository for this release.' };
-    const address = GITHUB + '/repos/' + repo.split('/').map(encodeURIComponent).join('/') + '/releases/tags/';
+    const encodedRepo = repo.split('/').map(encodeURIComponent).join('/');
+    const pathPrefix = '/' + encodedRepo + '/releases/tag/';
+    const address = GITHUB + '/repos/' + encodedRepo + '/releases/tags/';
     const tags = [item.id + '@' + item.version, 'v' + item.version, item.version];
-    const request = fetch || (url => get(url, 2));
+    const request = typeof transport === 'function' ? { api: transport } : transport || githubTransport();
     try {
         for (let i = 0; i < tags.length; i++) {
-            const release = await request(address + encodeURIComponent(tags[i]));
+            const release = await request.api(address + encodeURIComponent(tags[i]));
             const text = usableBody(release, item, tags[i], i === 0);
             if (text) return { text, tag: tags[i] };
             if (i === 0 && release && release.tag_name === tags[0]) break;
         }
         return { text: 'No release notes published for this version.' };
     } catch (error) {
-        return { text: 'Release notes could not be fetched (' + clean(error.message).slice(0, 100) + ').', retry: true };
+        if (request.page) {
+            const releasePath = pathPrefix + encodeURIComponent(tags[0]);
+            try {
+                const html = await request.page('https://github.com' + releasePath);
+                const text = pageBody(html, releasePath);
+                if (text && !/^MGU Store component \S+$/i.test(text)) return { text, tag: tags[0] };
+            } catch (_) {
+                // Keep the API failure as the explanation.
+            }
+        }
+        const reason = error.code === 'ENOTFOUND' || error.code === 'EAI_AGAIN'
+            ? 'GitHub DNS lookup failed' : clean(error.message).slice(0, 100);
+        return { text: 'Release notes could not be fetched (' + reason + ').', retry: true };
     }
 }
 
-module.exports = { SOCKET, readState, watchStore, releaseNotes, repoOf };
+module.exports = { SOCKET, readState, watchStore, releaseNotes, repoOf, githubTransport };

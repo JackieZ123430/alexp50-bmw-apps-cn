@@ -2,7 +2,7 @@
 
 const mgu = require('./kit/mgu');
 const G = require('./kit/gauges');
-const { SOCKET, watchStore, releaseNotes } = require('./updates');
+const { SOCKET, watchStore, releaseNotes, githubTransport } = require('./updates');
 
 const W = 1600;
 const H = 520;
@@ -55,17 +55,19 @@ mgu.run({ start(ctx) {
     let requested = 0;
     let lastCheck = 0;
     const notes = new Map();
+    const transport = githubTransport(ctx.dataDir);
     if (ctx.preview) notes.set('preview', { text: 'Fixed the display layout.\n\nAdded touch and iDrive controller navigation.' });
 
     function fillQueue() {
-        if (!visible || !connected || !state || state.checking) return;
+        if (!visible || !connected || !state || state.checking || state.online === false) return;
         const items = state.items.slice(selected, selected + 1).concat(state.items);
         for (const item of items) {
             if (busy >= 2) break;
             if (notes.has(item.key)) continue;
             busy++;
             notes.set(item.key, null);
-            releaseNotes(item).then(note => {
+            releaseNotes(item, transport).then(note => {
+                if (note.retry && ctx.log) ctx.log.warn('Release ' + item.id + ' ' + item.version + ': ' + note.text);
                 if (state && state.items.some(current => current.key === item.key)) notes.set(item.key, note);
                 else notes.delete(item.key);
                 busy--;
@@ -78,7 +80,9 @@ mgu.run({ start(ctx) {
         if (ctx.preview || connection || !visible) return;
         connection = watchStore(SOCKET, next => {
             const prev = state && state.items[selected];
+            const regainedInternet = state && state.online === false && next.online;
             state = next;
+            if (regainedInternet) forgetFailedNotes();
             connected = true;
             message = '';
             const index = prev ? next.items.findIndex(item => item.key === prev.key) : -1;
@@ -101,6 +105,12 @@ mgu.run({ start(ctx) {
         });
     }
 
+    function forgetFailedNotes() {
+        for (const key of notes.keys()) {
+            if (notes.get(key) && notes.get(key).retry) notes.delete(key);
+        }
+    }
+
     function check() {
         if (!connection || !connected || requested || (state && state.checking)) return;
         const now = Date.now();
@@ -108,7 +118,7 @@ mgu.run({ start(ctx) {
         if (connection.check()) {
             lastCheck = now;
             requested = now;
-            for (const key of notes.keys()) if (notes.get(key) && notes.get(key).retry) notes.delete(key);
+            forgetFailedNotes();
         }
     }
 
@@ -161,7 +171,9 @@ mgu.run({ start(ctx) {
         const version = item.branchRevision ? item.version + ' · new branch revision' : item.installed + ' → ' + item.version;
         cv.text(fit(cv, version + ' · ' + item.source + mark, 21, 888), 656, 165, 21, t.dim);
         const note = notes.get(item.key);
-        const body = note ? note.text : connected ? 'Reading release notes…' : 'Reconnect to check release notes.';
+        const body = note && !note.retry ? note.text :
+            state.online === false ? 'The Store is offline. Release notes will load when its internet link returns.' :
+            note ? note.text : connected ? 'Reading release notes…' : 'Reconnect to check release notes.';
         const lines = wrap(cv, body, 23, 878);
         const perPage = 7;
         notePages = Math.max(1, Math.ceil(lines.length / perPage));

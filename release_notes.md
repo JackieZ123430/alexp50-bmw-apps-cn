@@ -1,7 +1,7 @@
 # AlexP50 BMW iDrive 7 apps
 
 ## Applications
-* **Store Update Reader** `0.1.0` — Checks configured MGU Store sources and shows installed updates with version matched release notes
+* **Store Update Reader** `0.1.1` — Checks configured MGU Store sources and shows installed updates with version matched release notes
 * **DPF Monitor** `0.4.0` — Read-only DPF monitor with soot, current regeneration progress and next-regeneration distance/time estimates
 * **Rear Comfort** `0.5.6` — G12 Executive Lounge control for rear climate, comfort seats, massage, shades and entertainment
 

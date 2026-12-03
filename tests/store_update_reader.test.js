@@ -71,3 +71,68 @@ test('only sends the Store refresh operation over its status connection', async 
     }
     assert.deepStrictEqual(received, [{op: 'check'}]);
 });
+
+test('uses the app uplink DNS for HTTPS rather than the system resolver', async () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const dns = require('dns');
+    const https = require('https');
+    const {EventEmitter} = require('events');
+    const {githubTransport} = require('../apps/alexp50_store_update_reader/updates');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'store-reader-dns-'));
+    const lease = path.join(dir, 'uplink.json');
+    fs.writeFileSync(lease, JSON.stringify({dns: ['192.0.2.53', 'invalid']}));
+    const original = {resolver: dns.Resolver, get: https.get};
+    let names = [];
+    dns.Resolver = class {
+        setServers(servers) { names = servers; }
+        resolve4(host, callback) {
+            assert.strictEqual(host, 'api.github.com');
+            callback(null, ['192.0.2.1']);
+        }
+    };
+    https.get = (opts, response) => {
+        const req = new EventEmitter();
+        process.nextTick(() => opts.lookup(opts.hostname, {}, (err, ip, family) => {
+            assert.ifError(err);
+            assert.strictEqual(ip, '192.0.2.1');
+            assert.strictEqual(family, 4);
+            const res = new EventEmitter();
+            res.statusCode = 200;
+            response(res);
+            res.emit('data', Buffer.from('{"body":"Working"}'));
+            res.emit('end');
+            req.emit('close');
+        }));
+        return req;
+    };
+    try {
+        const data = await githubTransport(dir).api('https://api.github.com/repos/owner/repo/releases/tags/app');
+        assert.deepStrictEqual(data, {body: 'Working'});
+        assert.deepStrictEqual(names, ['192.0.2.53']);
+    } finally {
+        dns.Resolver = original.resolver;
+        https.get = original.get;
+        fs.unlinkSync(lease);
+        fs.rmdirSync(dir);
+    }
+});
+
+test('API failure falls back to the public page for the exact release', async () => {
+    const [item] = readState(state).items;
+    const prefix = '/owner/repo/releases/tag/';
+    const exact = prefix + 'target_app%400.2.0';
+    const page = path => '<meta property="og:url" content="' + path + '">\n' +
+        '<div data-test-selector="body-content"><div><p>Fixed &amp; verified.</p></div><ul><li>Second fix</li></ul></div>' +
+        '<div>Unrelated page text</div>';
+    const api = async () => { throw new Error('GitHub HTTP 403'); };
+    const result = await releaseNotes(item, {api, page: async url => {
+        assert.strictEqual(url, 'https://github.com' + exact);
+        return page(exact);
+    }});
+    assert.deepStrictEqual(result, {text: 'Fixed & verified.\n- Second fix', tag: 'target_app@0.2.0'});
+    const wrong = await releaseNotes(item, {api, page: async () => page(prefix + 'other%400.2.0')});
+    assert.ok(wrong.retry);
+    assert.match(wrong.text, /HTTP 403/);
+});

@@ -5,7 +5,7 @@
       "description": "Checks configured MGU Store sources and shows installed updates with version matched release notes",
       "author": "alexp50",
       "icon": "alexp50_store_update_reader.png",
-      "iconSha256": "0ef72163b7194f3c9c8863141aa535156b35309e5987e25672b8226ff6ca66d8"
+      "iconSha256": "73070bf44ba3fb376321558df7e2c05b5d150ef023418c633b606eaf636bbb4d"
     },
     "dpf_monitor": {
       "title": "DPF Monitor",
