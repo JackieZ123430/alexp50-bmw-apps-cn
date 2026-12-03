@@ -51,6 +51,30 @@
       "iconSha256": "1e4729deebc48e40735de3ed7ae9c6eea046f1f93a4fc6df1931889c2a2ac1af"
     },
     {
+      "id": "alexp50_store_update_reader",
+      "kind": "app",
+      "version": "0.1.0",
+      "title": "Store Update Reader",
+      "description": "Checks configured MGU Store sources and shows installed updates with version matched release notes",
+      "mguHmi": [
+        "ID7"
+      ],
+      "artifact": {
+        "name": "alexp50_store_update_reader@0.1.0.tgz",
+        "size": 831585,
+        "sha256": "f4f1e56f2f559b7761ee9b17d44a6c318b59b7b0305f7a805be9512ff1e4e67b",
+        "url": "https://github.com/alexp50/bmw-apps/releases/download/alexp50_store_update_reader@0.1.0/alexp50_store_update_reader@0.1.0.tgz"
+      },
+      "uninstallable": true,
+      "requires": {
+        "idrive7-renderd": "2.1.7",
+        "mgu-inputgate": "1.0.0"
+      },
+      "author": "alexp50",
+      "icon": "alexp50_store_update_reader.png",
+      "iconSha256": "0ef72163b7194f3c9c8863141aa535156b35309e5987e25672b8226ff6ca66d8"
+    },
+    {
       "id": "hotspot-studio-helper",
       "kind": "tool",
       "version": "0.1.7",

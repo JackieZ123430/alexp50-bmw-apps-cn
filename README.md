@@ -18,6 +18,7 @@ The apps use the shared GPU renderer and controller gate from the Store's config
 | --- | --- | --- |
 | DPF Monitor | `dpf_monitor` | Read-only soot, current regeneration progress, next-regeneration time/distance estimate, temperatures, pressure and history. |
 | Rear Comfort | `rear_comfort` | Rear climate, comfort seats, massage, shades and entertainment for the G12. |
+| Store Update Reader | `alexp50_store_update_reader` | Refreshes the configured Store sources and shows version-matched release notes for installed updates. |
 
 ## Archived apps
 

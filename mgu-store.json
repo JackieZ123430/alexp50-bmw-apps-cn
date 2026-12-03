@@ -1,5 +1,12 @@
 {
   "apps": {
+    "alexp50_store_update_reader": {
+      "title": "Store Update Reader",
+      "description": "Checks configured MGU Store sources and shows installed updates with version matched release notes",
+      "author": "alexp50",
+      "icon": "alexp50_store_update_reader.png",
+      "iconSha256": "0ef72163b7194f3c9c8863141aa535156b35309e5987e25672b8226ff6ca66d8"
+    },
     "dpf_monitor": {
       "title": "DPF Monitor",
       "description": "Read-only DPF monitor with soot, current regeneration progress and next-regeneration distance/time estimates",
